@@ -72,6 +72,25 @@
     letter-spacing: 1.5px;
   }
   .header .sub { margin-left: auto; font-size: 11px; color: rgba(244, 236, 248, 0.45); letter-spacing: 1px; }
+  .snd-btn {
+    margin-left: auto;
+    width: 34px; height: 34px;
+    -webkit-flex-shrink: 0; flex-shrink: 0;
+    display: -webkit-flex; display: flex;
+    -webkit-align-items: center; align-items: center;
+    -webkit-justify-content: center; justify-content: center;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.07);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    outline: none;
+    transition: opacity 0.2s ease, -webkit-transform 0.18s ease;
+    transition: opacity 0.2s ease, transform 0.18s ease;
+  }
+  .snd-btn:active { -webkit-transform: scale(0.88); transform: scale(0.88); }
+  .snd-btn.off { opacity: 0.45; }
   .fav-list-btn {
     margin-left: 10px;
     padding: 7px 13px;
@@ -105,6 +124,18 @@
     flex-shrink: 0;
   }
   .tabs::-webkit-scrollbar { display: none; }
+  /* 桌面端：鼠标可拖动，滚动条一律隐藏（空白处也能拖） */
+  @media (hover: hover) and (pointer: fine) {
+    .tabs {
+      cursor: -webkit-grab;
+      cursor: grab;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+    .tabs.dragging { cursor: -webkit-grabbing; cursor: grabbing; }
+    .tabs.dragging .tab { pointer-events: none; }
+    .tabs::-webkit-scrollbar { display: none; width: 0; height: 0; }
+  }
   .tab {
     -webkit-flex-shrink: 0;
     flex-shrink: 0;
@@ -551,6 +582,7 @@
   <div class="header">
     <div class="heart">💗</div>
     <div class="t">情侣升温小游戏</div>
+    <button class="snd-btn off" id="soundBtnTop" type="button" aria-label="音效开关">🔇</button>
     <button class="fav-list-btn" id="favListBtn" type="button">💕 心动 <span class="n" id="favCnt">0</span></button>
   </div>
 
@@ -1070,31 +1102,195 @@ function loadViewed() {
 
 function vib(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} }
 
-// ==================== 心跳音效（Web Audio 合成，无音频文件） ====================
+// ==================== 音效引擎（Web Audio 实时合成，不依赖音频文件） ====================
 var audioCtx = null;
-function playLub() {
-  if (!soundOn) return;
+
+function ensureAudio() {
+  if (!soundOn) return null;
+  var AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
   try {
-    var AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
     if (!audioCtx) audioCtx = new AC();
     if (audioCtx.state === "suspended" && audioCtx.resume) audioCtx.resume();
-    var thump = function (delay, freq, vol) {
-      var t0 = audioCtx.currentTime + delay;
-      var osc = audioCtx.createOscillator();
-      var g = audioCtx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, t0);
-      osc.frequency.exponentialRampToValueAtTime(freq * 0.55, t0 + 0.14);
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(vol, t0 + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
-      osc.connect(g); g.connect(audioCtx.destination);
-      osc.start(t0); osc.stop(t0 + 0.2);
-    };
-    thump(0, 62, 0.5);      // 咚
-    thump(0.19, 78, 0.38);  // 咚（轻）
+  } catch (e) { return null; }
+  return audioCtx;
+}
+
+// 单音：快速起音 + 指数衰减，避免爆音；slideTo 做滑音
+function tone(freq, dur, type, vol, delay, slideTo) {
+  var ctx = ensureAudio();
+  if (!ctx) return;
+  try {
+    var t0 = ctx.currentTime + (delay || 0);
+    var osc = ctx.createOscillator();
+    var g = ctx.createGain();
+    osc.type = type || "sine";
+    osc.frequency.setValueAtTime(freq, t0);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol || 0.08, t0 + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.03);
   } catch (e) {}
+}
+
+// 噪声：切换分类 / 抽题的风声
+function noise(dur, freq, vol) {
+  var ctx = ensureAudio();
+  if (!ctx) return;
+  try {
+    var len = Math.floor(ctx.sampleRate * dur);
+    var buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    var d = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    var src = ctx.createBufferSource();
+    src.buffer = buf;
+    var f = ctx.createBiquadFilter();
+    f.type = "bandpass";
+    f.frequency.value = freq || 620;
+    f.Q.value = 1.1;
+    var g = ctx.createGain();
+    g.gain.value = vol || 0.1;
+    src.connect(f); f.connect(g); g.connect(ctx.destination);
+    src.start();
+  } catch (e) {}
+}
+
+// 心跳「咚·咚」——收藏、全部聊完、抽中时的心动底噪
+function playLub() {
+  if (!soundOn) return;
+  tone(62, 0.16, "sine", 0.28, 0, 34);
+  tone(78, 0.14, "sine", 0.2, 0.19, 44);
+}
+
+// 琶音工具：音符依次上行，音量逐音递减
+function arp(notes, dur, type, vol) {
+  for (var i = 0; i < notes.length; i++) {
+    tone(notes[i], dur, type, Math.max(0.025, vol - i * 0.012), i * 0.085);
+  }
+}
+
+// ==================== 八个 tab 各自的音色（切换 tab 即换音效） ====================
+// 每套：tick 翻页声 / enter 切入主题音 / win 聊完或抽中 / fav 收藏和弦
+var SOUND_SETS = [
+  { // 0 夜聊甜话 · 八音盒：甜、软、高
+    tick: function (v) { tone(988 + Math.random() * 300, 0.05, "sine", 0.05 * v, 0, 1400); },
+    enter: function () { tone(880, 0.13, "sine", 0.09); tone(1175, 0.2, "sine", 0.08, 0.09); tone(1568, 0.26, "sine", 0.055, 0.18); },
+    win: function () { arp([784, 988, 1175, 1568], 0.22, "sine", 0.15); },
+    fav: [1046, 1319, 1568], favType: "sine"
+  },
+  { // 1 Deep Talk · 深夜：低沉暖调
+    tick: function (v) { tone(294 + Math.random() * 70, 0.085, "sine", 0.075 * v, 0, 235); },
+    enter: function () { tone(196, 0.55, "sine", 0.11); tone(294, 0.55, "sine", 0.07, 0.07); noise(0.45, 320, 0.045); },
+    win: function () { arp([392, 494, 587, 784], 0.3, "sine", 0.14); tone(98, 0.6, "sine", 0.13); },
+    fav: [523, 659, 784], favType: "sine"
+  },
+  { // 2 吃醋100问 · 酸：方波上滑，卡通味
+    tick: function (v) { tone(380 + Math.random() * 80, 0.05, "square", 0.03 * v, 0, 640); },
+    enter: function () { tone(560, 0.07, "square", 0.05, 0, 820); tone(760, 0.1, "square", 0.042, 0.1, 1080); },
+    win: function () { arp([659, 880, 1175], 0.18, "triangle", 0.14); },
+    fav: [880, 1175, 1568], favType: "triangle"
+  },
+  { // 3 是或者不是 · 木鱼：干脆、无尾音
+    tick: function (v) { tone(1240, 0.028, "triangle", 0.06 * v, 0, 760); },
+    enter: function () { tone(659, 0.1, "triangle", 0.085); tone(988, 0.16, "triangle", 0.078, 0.1); },
+    win: function () { arp([659, 880, 1046], 0.18, "triangle", 0.15); },
+    fav: [988, 1245, 1568], favType: "triangle"
+  },
+  { // 4 真心话大冒险 · 骰子：颗粒噪声
+    tick: function (v) { noise(0.05, 2600, 0.045 * v); tone(1600 + Math.random() * 600, 0.025, "square", 0.018 * v); },
+    enter: function () { noise(0.2, 1600, 0.08); tone(1046, 0.14, "triangle", 0.07, 0.05); },
+    win: function () { arp([523, 784, 1046, 1318], 0.18, "triangle", 0.15); noise(0.3, 1400, 0.05); },
+    fav: [1046, 1318, 1568], favType: "triangle"
+  },
+  { // 5 CP日常 · 暖 pad：圆润
+    tick: function (v) { tone(587 + Math.random() * 60, 0.062, "sine", 0.06 * v, 0, 560); },
+    enter: function () { tone(523, 0.42, "sine", 0.1); tone(659, 0.4, "sine", 0.075, 0.03); tone(784, 0.38, "sine", 0.055, 0.06); },
+    win: function () { arp([523, 659, 784, 1046], 0.24, "sine", 0.15); },
+    fav: [784, 988, 1175], favType: "sine"
+  },
+  { // 6 惩罚 · 火：低频锯齿，带一点压迫感
+    tick: function (v) { tone(200, 0.07, "sawtooth", 0.042 * v, 0, 108); },
+    enter: function () { tone(110, 0.3, "sawtooth", 0.1, 0, 66); noise(0.28, 280, 0.07); },
+    win: function () { arp([220, 277, 330, 440], 0.22, "sawtooth", 0.09); tone(110, 0.55, "sine", 0.18); },
+    fav: [440, 554, 659], favType: "triangle"
+  },
+  { // 7 约会打卡 · 叮咚：清脆
+    tick: function (v) { tone(1046, 0.04, "triangle", 0.055 * v, 0, 1400); },
+    enter: function () { tone(1318, 0.12, "sine", 0.085); tone(1046, 0.22, "sine", 0.075, 0.12); },
+    win: function () { arp([880, 1175, 1568], 0.2, "sine", 0.15); },
+    fav: [1175, 1400, 1760], favType: "sine"
+  }
+];
+function soundSet() { return SOUND_SETS[cur] || SOUND_SETS[0]; }
+
+// 卡片翻页 tick：音色随当前 tab 走
+var lastTickAt = 0;
+function playTick() {
+  if (!soundOn) return;
+  var now = Date.now();
+  if (now - lastTickAt < 45) return;
+  lastTickAt = now;
+  soundSet().tick(interval < 160 ? 0.6 : 1);
+}
+
+// 按钮轻点
+function playTap() { tone(520, 0.05, "triangle", 0.08, 0, 780); }
+
+// 开始播放：上行两声
+function playUp() {
+  tone(523, 0.1, "sine", 0.09);
+  tone(784, 0.14, "sine", 0.08, 0.07);
+}
+
+// 暂停：下行一声
+function playDown() { tone(520, 0.13, "sine", 0.08, 0, 350); }
+
+// 中性风声（抽题起手用）
+function playWhoosh() { noise(0.5, 820, 0.09); }
+
+// 切 tab：播放该 tab 的主题音（"切换 tab 就切换音色"的听感锚点）
+function playEnter() { if (soundOn) soundSet().enter(); }
+
+// 收藏成功：当前 tab 的和弦琶音
+function playChime() {
+  if (!soundOn) return;
+  var s = soundSet(), notes = s.fav;
+  for (var i = 0; i < notes.length; i++) tone(notes[i], 0.18, s.favType || "triangle", 0.13, i * 0.06);
+}
+
+// 取消收藏：短促下行
+function playUnchime() {
+  tone(700, 0.09, "triangle", 0.1);
+  tone(480, 0.12, "triangle", 0.08, 0.07);
+}
+
+// 完成/中奖：当前 tab 的庆祝音
+function playWin() { if (soundOn) soundSet().win(); }
+
+function syncSoundUI() {
+  var top = $("soundBtnTop");
+  if (top) {
+    top.textContent = soundOn ? "🔊" : "🔇";
+    top.className = "snd-btn" + (soundOn ? "" : " off");
+  }
+  var deep = $("soundBtn");
+  if (deep) deep.textContent = soundOn ? "♪ 音效: 开" : "♪ 音效: 关";
+}
+
+function setSound(on) {
+  soundOn = !!on;
+  store("nt2_sound", soundOn ? "1" : "0");
+  syncSoundUI();
+  if (soundOn) {
+    ensureAudio();
+    playChime();
+  } else if (audioCtx && audioCtx.suspend) {
+    try { audioCtx.suspend(); } catch (e) {}
+  }
 }
 
 // ==================== 粒子 / toast ====================
@@ -1145,7 +1341,8 @@ function shuffle(list) {
 
 // 文字瞬时替换：不做位移/淡入，靠高频率切换形成心跳跳动感
 function setText(t) {
-  if (qText.textContent !== t) qText.textContent = t;
+  if (qText.textContent !== t) { qText.textContent = t; return true; }
+  return false;
 }
 
 function currentKey() {
@@ -1179,7 +1376,7 @@ function render() {
   if (!items.length) return;
   var i = ((cursor % items.length) + items.length) % items.length;
   var t = items[i];
-  setText(t);
+  if (setText(t)) playTick();
   idxText.textContent = pad2(i + 1) + " / " + items.length;
   var key = cur + "|" + t;
   if (!viewed[key]) {
@@ -1192,7 +1389,7 @@ function render() {
       saveViewed();
       burst(18);
       vib(60);
-      playLub();
+      playWin();
       toast("🎉 「" + CATS[cur].name + "」全部聊完啦，你们真棒！");
     }
   }
@@ -1228,16 +1425,20 @@ function startTimer() {
 
 function play() {
   if (!items.length || drawing) return;
+  var was = playing;
   playing = true;
   playBtn.textContent = "⏸ 暂停";
   pausedBadge.className = "paused-badge";
   startTimer();
+  if (!was) playUp();
 }
-function pause() {
+function pause(quiet) {
+  var was = playing;
   playing = false;
   stopTimer();
   playBtn.textContent = "▶ 播放";
   pausedBadge.className = "paused-badge show";
+  if (was && !quiet) playDown();
 }
 function toggle() {
   if (drawing) return;
@@ -1255,11 +1456,13 @@ function applySkin() {
 
 function loadCat(key, cb) {
   cancelDraw(); // 切分类时取消进行中的抽取动画
+  var changed = key !== cur;
   cur = key;
   var c = CATS[cur];
   items = c.items.slice(0);
   cursor = 0;
   applySkin();
+  if (changed) playEnter();
   render();
   var tabs = tabsEl.children;
   for (var i = 0; i < tabs.length; i++) {
@@ -1267,6 +1470,7 @@ function loadCat(key, cb) {
       tabs[i].className = "tab on";
       tabs[i].style.setProperty("--skin-btn", c.btn);
       tabs[i].style.setProperty("--skin-shadow", c.shadow);
+      if (changed) centerTab(tabs[i]);
     } else {
       tabs[i].className = "tab";
     }
@@ -1284,11 +1488,13 @@ function toggleFav(e) {
   if (idx >= 0) {
     favs.splice(idx, 1);
     toast("已从心动清单移出");
+    playUnchime();
   } else {
     favs.push({ c: cur, t: t });
     toast("已存入心动清单 💕");
     burst(8, card.offsetWidth - 40);
     vib(25);
+    playChime();
     playLub();
   }
   saveFavs();
@@ -1342,8 +1548,9 @@ function drawLucky() {
   drawing = true;
   var myToken = ++drawToken;
   var wasPlaying = playing;
-  if (playing) pause();
+  if (playing) pause(true);
   pausedBadge.className = "paused-badge";
+  playWhoosh();
   var delays = [70, 70, 80, 90, 100, 115, 135, 160, 195, 240, 300, 380, 480, 600];
   var idx = 0;
   var step = function () {
@@ -1358,7 +1565,7 @@ function drawLucky() {
       pausedBadge.className = "paused-badge show";
       burst(14);
       vib(40);
-      playLub();
+      playWin();
       toast("🍀 缘分让你们聊这一题");
     }
   };
@@ -1389,6 +1596,83 @@ function onTap() {
   toggle();
 }
 
+// ==================== tab 栏：桌面鼠标拖动 / 滚轮横滚 / 选中项居中 ====================
+function centerTab(node) {
+  if (!tabsEl || !node) return;
+  var max = tabsEl.scrollWidth - tabsEl.clientWidth;
+  if (!(max > 0)) return;
+  var want = node.offsetLeft - (tabsEl.clientWidth - node.offsetWidth) / 2;
+  want = Math.max(0, Math.min(max, want));
+  if (tabsEl.scrollTo) tabsEl.scrollTo({ left: want, behavior: "smooth" });
+  else tabsEl.scrollLeft = want;
+}
+
+function enableTabScroll() {
+  var el = tabsEl;
+  if (!el) return;
+
+  // 竖向滚轮转横向滚动；滚到两端就把滚动交还页面
+  el.addEventListener("wheel", function (e) {
+    var max = el.scrollWidth - el.clientWidth;
+    if (!(max > 0)) return;
+    var d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (!d) return;
+    var next = el.scrollLeft + d;
+    if ((next <= 0 && d < 0) || (next >= max && d > 0)) return;
+    el.scrollLeft = next;
+    e.preventDefault();
+  }, { passive: false });
+
+  // 触屏设备用原生滑动，不再接管鼠标事件
+  var fine = window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  if (!fine) return;
+
+  var down = false, moved = false, startX = 0, startLeft = 0, lastX = 0, lastT = 0, vx = 0, raf = 0;
+
+  el.addEventListener("mousedown", function (e) {
+    if (e.button !== 0) return;
+    down = true; moved = false;
+    startX = lastX = e.clientX; startLeft = el.scrollLeft;
+    lastT = Date.now(); vx = 0;
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+  });
+
+  window.addEventListener("mousemove", function (e) {
+    if (!down) return;
+    var dx = e.clientX - startX;
+    if (!moved && Math.abs(dx) > 5) { moved = true; el.classList.add("dragging"); }
+    if (!moved) return;
+    el.scrollLeft = startLeft - dx;
+    var dt = Date.now() - lastT;
+    if (dt > 0) {
+      vx = (e.clientX - lastX) / dt;
+      lastX = e.clientX; lastT = Date.now();
+    }
+    e.preventDefault();
+  });
+
+  window.addEventListener("mouseup", function () {
+    if (!down) return;
+    down = false;
+    el.classList.remove("dragging");
+    if (!moved) return;
+    // 松手后带一点惯性
+    vx = Math.max(-3, Math.min(3, vx));
+    (function glide() {
+      if (Math.abs(vx) < 0.02) { raf = 0; return; }
+      var before = el.scrollLeft;
+      el.scrollLeft = before - vx * 18;
+      if (el.scrollLeft === before) { raf = 0; return; }
+      vx *= 0.93;
+      raf = requestAnimationFrame(glide);
+    })();
+    // 拖动结束时吞掉这次 click，避免误切分类
+    var kill = function (ev) { ev.stopPropagation(); ev.preventDefault(); };
+    el.addEventListener("click", kill, true);
+    setTimeout(function () { el.removeEventListener("click", kill, true); }, 0);
+  });
+}
+
 function bindEvents() {
   // 卡片整体点按 = 暂停/继续；但事件源是卡片内的按钮时必须放行，
   // 否则 touchend 的 preventDefault 会吞掉合成 click，导致微信里 ♡/上一题/下一题 全部失效
@@ -1415,12 +1699,12 @@ function bindEvents() {
   favBtn.onclick = function (e) { toggleFav(e); };
   playBtn.onclick = function () { toggle(); };
   // 翻页后停在那一题：自动暂停，方便两人慢慢聊
-  $("nextBtn").onclick = function () { if (!drawing) { pause(); cursor += 1; render(); } };
-  $("prevBtn").onclick = function () { if (!drawing) { pause(); cursor -= 1; render(); } };
+  $("nextBtn").onclick = function () { if (!drawing) { pause(true); cursor += 1; render(); } };
+  $("prevBtn").onclick = function () { if (!drawing) { pause(true); cursor -= 1; render(); } };
   $("luckyBtn").onclick = function () { drawLucky(); };
 
   favListBtn.onclick = function () { openDrawer(); };
-  drawerMask.onclick = closeDrawer;
+  drawerMask.onclick = function () { playTap(); closeDrawer(); };
   $("clearBtn").onclick = function () {
     if (!favs.length) { toast("清单本来就是空的呀"); return; }
     favs = [];
@@ -1428,14 +1712,23 @@ function bindEvents() {
     renderFavCount();
     renderDrawer();
     updateFavBtn();
+    playUnchime();
     toast("已清空心动清单");
   };
-  $("soundBtn").onclick = function () {
-    soundOn = !soundOn;
-    this.textContent = soundOn ? "♪ 音效: 开" : "♪ 音效: 关";
-    store("nt2_sound", soundOn ? "1" : "0");
-    if (soundOn) playLub();
-  };
+  $("soundBtn").onclick = function () { setSound(!soundOn); };
+  $("soundBtnTop").onclick = function () { setSound(!soundOn); };
+
+  // 任意按钮的轻点音（收藏键有自己的和弦音，跳过）
+  document.addEventListener("click", function (e) {
+    var el = e.target;
+    while (el && el !== document.body) {
+      if (el.tagName === "BUTTON") {
+        if (el.id !== "favBtn") playTap();
+        return;
+      }
+      el = el.parentNode;
+    }
+  }, false);
 
   // 抽屉内点击：跳回那道题 / 删除
   dList.onclick = function (e) {
@@ -1460,7 +1753,7 @@ function bindEvents() {
               if (items[k] === f.t) { cursor = k; break; }
             }
             render();
-            pause(); // 跳回心动题后停在原处，方便细聊
+            pause(true); // 跳回心动题后停在原处，方便细聊
           });
         }
         return;
@@ -1488,9 +1781,21 @@ function init() {
     speedRange.value = String(s);
     speedVal.textContent = s + "ms";
   }
-  soundOn = load("nt2_sound") === "1";
-  $("soundBtn").textContent = soundOn ? "♪ 音效: 开" : "♪ 音效: 关";
+  var snd = load("nt2_sound");
+  soundOn = (snd === null) ? true : snd === "1"; // 首次进入默认开音效
+  syncSoundUI();
+
+  // 首次触摸/点击时解锁音频（iOS 必须在手势里 resume）
+  function unlockAudio() {
+    ensureAudio();
+    document.removeEventListener("touchstart", unlockAudio, true);
+    document.removeEventListener("mousedown", unlockAudio, true);
+  }
+  document.addEventListener("touchstart", unlockAudio, true);
+  document.addEventListener("mousedown", unlockAudio, true);
+
   buildTabs();
+  enableTabScroll();
   bindEvents();
   renderFavCount();
   loadCat(0);
