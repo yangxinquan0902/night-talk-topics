@@ -300,12 +300,30 @@
     position: absolute;
     bottom: 26px; left: 26px; right: 26px;
     display: -webkit-flex; display: flex;
-    -webkit-align-items: center; align-items: center;
+    -webkit-align-items: baseline; align-items: baseline;
     -webkit-justify-content: space-between; justify-content: space-between;
-    font-size: 12.5px;
+    font-size: 18px;
     letter-spacing: 1px;
-    color: rgba(255, 255, 255, 0.85);
+    color: rgba(255, 255, 255, 0.72);
     z-index: 3;
+  }
+  .idx-current {
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1;
+    letter-spacing: 0;
+    color: #fff;
+    text-shadow: 0 2px 14px rgba(255, 255, 255, 0.38), 0 2px 8px rgba(0, 0, 0, 0.18);
+  }
+  .idx-sep {
+    margin: 0 8px;
+    font-size: 18px;
+    color: rgba(255, 255, 255, 0.5);
+  }
+  .idx-total {
+    font-size: 18px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.72);
   }
   .card-word {
     position: absolute;
@@ -323,27 +341,6 @@
     pointer-events: none;
     z-index: 1;
   }
-  .progress {
-    position: absolute;
-    bottom: 0; left: 0;
-    height: 4px;
-    width: 100%;
-    background: rgba(255, 255, 255, 0.14);
-    z-index: 4;
-    border-radius: 0 0 30px 30px;
-    overflow: hidden;
-  }
-  .progress i {
-    display: block;
-    height: 100%;
-    width: 0%;
-    background: rgba(255, 255, 255, 0.85);
-    border-radius: 0 4px 4px 0;
-    /* 不加过渡：轮播 200ms 一刷新，transition 会永远追不上导致视觉卡住；切分类时也要求瞬跳 */
-    -webkit-transition: none;
-    transition: none;
-  }
-
   /* 爱心迸发粒子 */
   .hp {
     position: absolute;
@@ -405,6 +402,11 @@
     border: 1px solid rgba(255, 200, 90, 0.45);
     background: rgba(255, 170, 40, 0.12);
     color: #ffd98f;
+  }
+  .cbtn.reading {
+    border-color: rgba(255, 255, 255, 0.42);
+    background: rgba(255, 255, 255, 0.18);
+    color: #fff;
   }
 
   /* ===== 速度调节 ===== */
@@ -594,15 +596,15 @@
       <button class="fav-btn" id="favBtn" type="button">♡</button>
       <div class="paused-badge" id="pausedBadge">已暂停 · 点击继续</div>
       <div class="q-wrap"><div class="q-text" id="qText">加载中...</div></div>
-      <div class="card-foot"><span class="idx" id="idxText">01 / 60</span><span id="viewedText">已聊 0</span></div>
+      <div class="card-foot"><span class="idx" id="idxText">01 / 60</span></div>
       <div class="card-word" id="catWord">LOVE</div>
-      <div class="progress"><i id="progBar"></i></div>
     </div>
 
     <div class="ctrl">
       <button class="cbtn" id="prevBtn" type="button">上一题</button>
       <button class="cbtn play" id="playBtn" type="button">▶ 播放</button>
       <button class="cbtn" id="nextBtn" type="button">下一题</button>
+      <button class="cbtn" id="readBtn" type="button" aria-label="朗读当前内容">🔊 朗读</button>
       <button class="cbtn lucky" id="luckyBtn" type="button">🎰 手气</button>
     </div>
 
@@ -1054,7 +1056,6 @@ var card = $("card"), qText = $("qText"), idxText = $("idxText"),
     playBtn = $("playBtn"), pausedBadge = $("pausedBadge"),
     speedRange = $("speedRange"), speedVal = $("speedVal"), tabsEl = $("tabs"),
     favBtn = $("favBtn"), favCnt = $("favCnt"), favListBtn = $("favListBtn"),
-    viewedText = $("viewedText"), progBar = $("progBar"),
     drawer = $("drawer"), drawerMask = $("drawerMask"), dList = $("dList"), dCnt = $("dCnt"),
     toastEl = $("toast");
 
@@ -1329,6 +1330,73 @@ function toast(msg) {
   toastTimer = setTimeout(function () { toastEl.className = "toast"; }, 1800);
 }
 
+// ==================== 当前内容朗读 ====================
+var speechSupported = !!(window.speechSynthesis && window.SpeechSynthesisUtterance);
+var speechActive = false;
+var currentUtterance = null;
+
+function setReadingUI(on) {
+  var btn = $("readBtn");
+  if (!btn) return;
+  btn.textContent = on ? "⏹ 停止" : "🔊 朗读";
+  btn.className = "cbtn" + (on ? " reading" : "");
+  btn.setAttribute("aria-label", on ? "停止朗读" : "朗读当前内容");
+}
+
+function stopSpeak() {
+  if (!speechActive) return;
+  speechActive = false;
+  currentUtterance = null;
+  if (window.speechSynthesis) window.speechSynthesis.cancel();
+  setReadingUI(false);
+}
+
+function speakCurrent() {
+  if (!speechSupported) {
+    toast("当前浏览器暂不支持朗读");
+    return;
+  }
+  if (speechActive) {
+    stopSpeak();
+    return;
+  }
+  if (!items.length) return;
+  pause(true);
+  var text = qText.textContent.replace(/^\s+|\s+$/g, "");
+  if (!text) return;
+
+  window.speechSynthesis.cancel();
+  var utterance = new SpeechSynthesisUtterance(text);
+  var voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+  var chineseVoice = null;
+  for (var i = 0; i < voices.length; i++) {
+    var lang = (voices[i].lang || "").toLowerCase();
+    if (lang.indexOf("zh") === 0) { chineseVoice = voices[i]; break; }
+  }
+  if (chineseVoice) utterance.voice = chineseVoice;
+  utterance.lang = "zh-CN";
+  utterance.rate = 1;
+  utterance.pitch = 1;
+  utterance.volume = 1;
+
+  currentUtterance = utterance;
+  speechActive = true;
+  setReadingUI(true);
+  utterance.onend = function () {
+    if (currentUtterance !== utterance) return;
+    speechActive = false;
+    currentUtterance = null;
+    setReadingUI(false);
+  };
+  utterance.onerror = function () {
+    if (currentUtterance !== utterance) return;
+    speechActive = false;
+    currentUtterance = null;
+    setReadingUI(false);
+  };
+  window.speechSynthesis.speak(utterance);
+}
+
 // ==================== 核心逻辑 ====================
 function shuffle(list) {
   var a = list.slice(0);
@@ -1365,19 +1433,17 @@ function updateFavBtn() {
   favBtn.textContent = isFav ? "❤" : "♡";
 }
 
-function updateProgress() {
-  var total = items.length || CATS[cur].items.length;
-  var n = viewedCount(cur);
-  viewedText.textContent = "已聊 " + n + " / " + total;
-  progBar.style.width = (total ? Math.round(n / total * 100) : 0) + "%";
-}
-
 function render() {
   if (!items.length) return;
   var i = ((cursor % items.length) + items.length) % items.length;
   var t = items[i];
-  if (setText(t)) playTick();
-  idxText.textContent = pad2(i + 1) + " / " + items.length;
+  if (setText(t)) {
+    playTick();
+    stopSpeak();
+  }
+  idxText.innerHTML = '<span class="idx-current">' + pad2(i + 1) + '</span>'
+                    + '<span class="idx-sep">/</span>'
+                    + '<span class="idx-total">' + items.length + '</span>';
   var key = cur + "|" + t;
   if (!viewed[key]) {
     viewed[key] = 1;
@@ -1394,7 +1460,6 @@ function render() {
     }
   }
   updateFavBtn();
-  updateProgress();
 }
 
 function stopTimer() {
@@ -1701,6 +1766,7 @@ function bindEvents() {
   // 翻页后停在那一题：自动暂停，方便两人慢慢聊
   $("nextBtn").onclick = function () { if (!drawing) { pause(true); cursor += 1; render(); } };
   $("prevBtn").onclick = function () { if (!drawing) { pause(true); cursor -= 1; render(); } };
+  $("readBtn").onclick = function () { speakCurrent(); };
   $("luckyBtn").onclick = function () { drawLucky(); };
 
   favListBtn.onclick = function () { openDrawer(); };
